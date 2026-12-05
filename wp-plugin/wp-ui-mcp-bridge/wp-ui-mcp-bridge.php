@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WP UI/UX MCP Bridge
  * Description: Companion bridge plugin for the WordPress UI/UX MCP Server. Enables AI IDE agents to directly edit Customizer/Global CSS, Page Builder JSON (Elementor/Bricks), and active theme files (theme.json, CSS, HTML templates, PHP) with automatic cache flushing.
- * Version: 1.0.0
+ * Version: 1.1.0
  * Author: Antigravity AI
  * License: MIT
  */
@@ -116,6 +116,26 @@ class WP_UI_MCP_Bridge {
 				),
 			)
 		);
+		// 6. Manual Cache Flush Endpoint (Super Page Cache, Jetpack Boost, WP Rocket, LiteSpeed, W3TC, WP Object Cache)
+		register_rest_route(
+			self::NAMESPACE,
+			'/flush-cache',
+			array(
+				'methods'             => 'POST',
+				'callback'            => array( __CLASS__, 'flush_cache_endpoint' ),
+				'permission_callback' => array( __CLASS__, 'check_admin_permission' ),
+			)
+		);
+	}
+
+	public static function flush_cache_endpoint() {
+		$purged = self::flush_all_caches();
+		return rest_ensure_response(
+			array(
+				'message' => 'Cache flush completed.',
+				'purged'  => $purged,
+			)
+		);
 	}
 
 	public static function get_status() {
@@ -123,7 +143,7 @@ class WP_UI_MCP_Bridge {
 		return rest_ensure_response(
 			array(
 				'installed'      => true,
-				'version'        => '1.0.0',
+				'version'        => '1.1.0',
 				'wp_version'     => get_bloginfo( 'version' ),
 				'is_block_theme' => function_exists( 'wp_is_block_theme' ) ? wp_is_block_theme() : false,
 				'active_theme'   => array(
@@ -133,8 +153,18 @@ class WP_UI_MCP_Bridge {
 					'version'    => $theme->get( 'Version' ),
 				),
 				'builders'       => array(
-					'elementor' => did_action( 'elementor/loaded' ) || class_exists( '\Elementor\Plugin' ),
-					'bricks'    => defined( 'BRICKS_VERSION' ),
+					'elementor'  => did_action( 'elementor/loaded' ) || class_exists( '\Elementor\Plugin' ),
+					'bricks'     => defined( 'BRICKS_VERSION' ),
+					'gutenverse' => defined( 'GUTENVERSE_VERSION' ),
+					'otter'      => defined( 'OTTER_BLOCKS_VERSION' ),
+					'getwid'     => defined( 'GETWID_PLUGIN_FILE' ),
+				),
+				'caching'        => array(
+					'super_page_cache' => defined( 'SWCFPC_PLUGIN_PATH' ) || class_exists( 'SW_CLOUDFLARE_PAGECACHER' ) || class_exists( '\SPC\Loader' ),
+					'jetpack_boost'    => defined( 'JETPACK_BOOST_VERSION' ) || class_exists( '\Automattic\Jetpack_Boost\Jetpack_Boost' ),
+					'wp_rocket'        => function_exists( 'rocket_clean_domain' ),
+					'litespeed'        => class_exists( 'LiteSpeed_Cache_API' ),
+					'w3tc'             => function_exists( 'w3tc_flush_all' ),
 				),
 			)
 		);
@@ -400,19 +430,90 @@ class WP_UI_MCP_Bridge {
 	}
 
 	private static function flush_all_caches() {
+		$purged = array();
+
+		// WordPress Core Object & Theme Caches
 		wp_cache_flush();
+		$purged[] = 'wp_object_cache';
+
 		if ( function_exists( 'wp_clean_themes_cache' ) ) {
 			wp_clean_themes_cache();
+			$purged[] = 'wp_themes_cache';
 		}
-		if ( function_exists( 'rocket_clean_domain' ) ) {
-			rocket_clean_domain();
+
+		// Super Page Cache (Cloudflare / Fallback Page Cache)
+		try {
+			if ( has_action( 'swcfpc_purge_cache' ) ) {
+				do_action( 'swcfpc_purge_cache' );
+				$purged[] = 'super_page_cache_action';
+			} elseif ( isset( $GLOBALS['sw_cloudflare_pagecache'] ) && is_object( $GLOBALS['sw_cloudflare_pagecache'] ) ) {
+				$spc = $GLOBALS['sw_cloudflare_pagecache'];
+				if ( method_exists( $spc, 'get_cache_controller' ) ) {
+					$controller = $spc->get_cache_controller();
+					if ( is_object( $controller ) && method_exists( $controller, 'purge_all' ) ) {
+						$controller->purge_all();
+						$purged[] = 'super_page_cache_controller';
+					}
+				}
+			} elseif ( class_exists( '\SPC\Modules\Settings_Manager' ) || defined( 'SWCFPC_PLUGIN_PATH' ) ) {
+				do_action( 'swcfpc_purge_cache' );
+				$purged[] = 'super_page_cache_hook';
+			}
+		} catch ( \Throwable $e ) {
+			// Ignore third-party cache flush exceptions.
 		}
-		if ( class_exists( 'LiteSpeed_Cache_API' ) && method_exists( 'LiteSpeed_Cache_API', 'purge_all' ) ) {
-			LiteSpeed_Cache_API::purge_all();
+
+		// Jetpack Boost Page Cache
+		try {
+			if ( class_exists( '\Automattic\Jetpack_Boost\Modules\Optimizations\Page_Cache\Pre_WordPress\Boost_Cache' ) ) {
+				$boost_cache = new \Automattic\Jetpack_Boost\Modules\Optimizations\Page_Cache\Pre_WordPress\Boost_Cache();
+				if ( method_exists( $boost_cache, 'get_storage' ) ) {
+					$storage = $boost_cache->get_storage();
+					if ( is_object( $storage ) && method_exists( $storage, 'clear' ) ) {
+						$storage->clear();
+						$purged[] = 'jetpack_boost_page_cache';
+					}
+				}
+			}
+			if ( has_action( 'jetpack_boost_cache_clear' ) ) {
+				do_action( 'jetpack_boost_cache_clear' );
+				$purged[] = 'jetpack_boost_action';
+			}
+		} catch ( \Throwable $e ) {
+			// Ignore third-party cache flush exceptions.
 		}
-		if ( function_exists( 'w3tc_flush_all' ) ) {
-			w3tc_flush_all();
+
+		// WP Rocket
+		try {
+			if ( function_exists( 'rocket_clean_domain' ) ) {
+				rocket_clean_domain();
+				$purged[] = 'wp_rocket';
+			}
+		} catch ( \Throwable $e ) {
+			// Ignore.
 		}
+
+		// LiteSpeed Cache
+		try {
+			if ( class_exists( 'LiteSpeed_Cache_API' ) && method_exists( 'LiteSpeed_Cache_API', 'purge_all' ) ) {
+				LiteSpeed_Cache_API::purge_all();
+				$purged[] = 'litespeed_cache';
+			}
+		} catch ( \Throwable $e ) {
+			// Ignore.
+		}
+
+		// W3 Total Cache
+		try {
+			if ( function_exists( 'w3tc_flush_all' ) ) {
+				w3tc_flush_all();
+				$purged[] = 'w3tc';
+			}
+		} catch ( \Throwable $e ) {
+			// Ignore.
+		}
+
+		return $purged;
 	}
 }
 

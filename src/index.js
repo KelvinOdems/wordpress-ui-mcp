@@ -9,8 +9,17 @@ const wp = new WordPressClient({});
 
 const server = new McpServer({
   name: "wordpress-ui-mcp",
-  version: "1.0.0",
+  version: "1.1.0",
 });
+
+async function tryFlushBridgeCache() {
+  try {
+    const res = await wp.request("/wp-ui-mcp/v1/flush-cache", { method: "POST" });
+    return { cacheFlushed: true, purged: res?.purged || [] };
+  } catch {
+    return { cacheFlushed: false };
+  }
+}
 
 function formatResult(data) {
   return {
@@ -189,12 +198,15 @@ server.tool(
         body,
       });
 
+      const cacheResult = await tryFlushBridgeCache();
+
       return formatResult({
         message: id ? `Updated ${postType}/${id} successfully.` : `Created new item in ${postType}.`,
         id: result.id,
         link: result.link,
         status: result.status,
         template: result.template,
+        ...cacheResult,
       });
     } catch (err) {
       return formatError(err);
@@ -296,11 +308,14 @@ server.tool(
         body,
       });
 
+      const cacheResult = await tryFlushBridgeCache();
+
       return formatResult({
         message: `Successfully updated ${type} '${id}'`,
         id: updated.id,
         slug: updated.slug,
         source: updated.source,
+        ...cacheResult,
       });
     } catch (err) {
       return formatError(err);
@@ -423,11 +438,14 @@ server.tool(
         body,
       });
 
+      const cacheResult = await tryFlushBridgeCache();
+
       return formatResult({
         message: `Updated Global Styles (ID: ${targetId}) successfully.`,
         id: updated.id,
         settings: updated.settings,
         styles: updated.styles,
+        ...cacheResult,
       });
     } catch (err) {
       return formatError(err);
@@ -602,7 +620,103 @@ server.tool(
         method: "POST",
         body,
       });
-      return formatResult(updated);
+      const cacheResult = await tryFlushBridgeCache();
+      return formatResult({ ...updated, ...cacheResult });
+    } catch (err) {
+      return formatError(err);
+    }
+  }
+);
+
+server.tool(
+  "wp_synced_patterns",
+  "List, read, create, or update WordPress Synced Patterns / Reusable Blocks (wp_block post type at /wp/v2/blocks).",
+  {
+    action: z.enum(["list", "get", "create", "update"]).default("list"),
+    id: z.number().optional().describe("Pattern ID (required for 'get' and 'update')"),
+    title: z.string().optional().describe("Pattern title (for 'create' or 'update')"),
+    content: z
+      .string()
+      .optional()
+      .describe("Raw Gutenberg block markup for the synced pattern (for 'create' or 'update')"),
+    status: z.enum(["publish", "draft", "private"]).optional(),
+    search: z.string().optional().describe("Optional search query when action is 'list'"),
+    perPage: z.number().min(1).max(100).default(25),
+  },
+  async ({ action, id, title, content, status, search, perPage }) => {
+    try {
+      if (action === "list") {
+        const blocks = await wp.request("/wp/v2/blocks", {
+          params: { context: "edit", search, per_page: perPage, status: "publish,draft,private" },
+        });
+        const summary = Array.isArray(blocks)
+          ? blocks.map((b) => ({
+              id: b.id,
+              slug: b.slug,
+              status: b.status,
+              title: b.title?.raw ?? b.title?.rendered,
+              modified: b.modified,
+              wp_pattern_sync_status: b.meta?.wp_pattern_sync_status ?? "synced",
+            }))
+          : blocks;
+        return formatResult(summary);
+      }
+
+      if (action === "get") {
+        if (!id) throw new Error("id is required when action is 'get'.");
+        const block = await wp.request(`/wp/v2/blocks/${id}`, { params: { context: "edit" } });
+        return formatResult({
+          id: block.id,
+          slug: block.slug,
+          status: block.status,
+          title: block.title?.raw ?? block.title?.rendered,
+          rawBlocks: block.content?.raw,
+          meta: block.meta || {},
+        });
+      }
+
+      const body = {};
+      if (title !== undefined) body.title = title;
+      if (content !== undefined) body.content = content;
+      if (status !== undefined) body.status = status;
+
+      if (action === "create") {
+        if (!body.status) body.status = "publish";
+        const created = await wp.request("/wp/v2/blocks", { method: "POST", body });
+        const cacheResult = await tryFlushBridgeCache();
+        return formatResult({
+          message: `Created Synced Pattern (ID: ${created.id}) successfully.`,
+          id: created.id,
+          title: created.title?.raw ?? created.title?.rendered,
+          status: created.status,
+          ...cacheResult,
+        });
+      }
+
+      if (!id) throw new Error("id is required when action is 'update'.");
+      const updated = await wp.request(`/wp/v2/blocks/${id}`, { method: "POST", body });
+      const cacheResult = await tryFlushBridgeCache();
+      return formatResult({
+        message: `Updated Synced Pattern (ID: ${updated.id}) successfully.`,
+        id: updated.id,
+        title: updated.title?.raw ?? updated.title?.rendered,
+        status: updated.status,
+        ...cacheResult,
+      });
+    } catch (err) {
+      return formatError(err);
+    }
+  }
+);
+
+server.tool(
+  "wp_flush_cache",
+  "Purge WordPress object/page caches (Super Page Cache, Jetpack Boost, WP Rocket, LiteSpeed, W3TC, WP Object Cache). Requires the Companion Bridge Plugin.",
+  {},
+  async () => {
+    try {
+      const res = await wp.request("/wp-ui-mcp/v1/flush-cache", { method: "POST" });
+      return formatResult(res);
     } catch (err) {
       return formatError(err);
     }

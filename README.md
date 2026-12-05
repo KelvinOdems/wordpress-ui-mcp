@@ -18,7 +18,9 @@ A full-control Model Context Protocol (MCP) server that gives AI IDE agents (lik
 | `wp_get_global_styles` | Reads `theme.json` Global Styles (color palette, typography, spacing, layout tokens) | No |
 | `wp_update_global_styles` | Updates site-wide design tokens (colors, fonts, buttons, layout widths, block styles) | No |
 | `wp_navigation_menus` | Lists, reads, and updates FSE `wp_navigation` header/footer menus | No |
+| `wp_synced_patterns` | Lists, reads, creates, and updates WordPress Synced Patterns / Reusable Blocks (`wp_block`) | No |
 | `wp_update_custom_css` | Injects or appends site-wide Custom CSS (Global Styles CSS or Classic Customizer CSS) | Optional (Enables Classic Theme CSS) |
+| `wp_flush_cache` | Purges Super Page Cache, Jetpack Boost, WP Rocket, LiteSpeed, W3TC, and WP Object Cache | **Yes** |
 | `wp_page_builder_data` | Reads/writes Elementor (`_elementor_data`) or Bricks JSON trees and clears Elementor CSS cache | **Yes** |
 | `wp_theme_files` | Lists, reads, and edits active theme files (`theme.json`, `style.css`, `functions.php`, `templates/*.html`) | **Yes** |
 | `wp_rest_raw` | Executes any authenticated request against `/wp-json/*` (Media, Plugins, WooCommerce, etc.) | No |
@@ -41,7 +43,7 @@ Standard WordPress REST API endpoints let you edit Gutenberg blocks, FSE templat
 If you **also** want the agent to:
 - Edit active theme files on disk (`style.css`, `theme.json`, `functions.php`, `.html` templates)
 - Edit **Elementor** or **Bricks** page builder layouts and auto-regenerate Elementor CSS caches
-- Edit Classic Theme Customizer **Additional CSS** and auto-flush caching plugins (WP Rocket, LiteSpeed, W3TC)
+- Edit Classic Theme Customizer **Additional CSS** and auto-flush caching plugins (**Super Page Cache**, **Jetpack Boost**, WP Rocket, LiteSpeed, W3TC)
 
 Upload and activate [`wp-ui-mcp-bridge.zip`](./wp-plugin/wp-ui-mcp-bridge.zip) in **WP Admin → Plugins → Add New Plugin → Upload Plugin**.
 
