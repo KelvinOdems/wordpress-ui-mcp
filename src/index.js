@@ -69,10 +69,36 @@ server.tool(
         };
       }
 
+      const safeSettings =
+        settings && !settings.error
+          ? {
+              title: settings.title,
+              description: settings.description,
+              url: settings.url,
+              show_on_front: settings.show_on_front,
+              page_on_front: settings.page_on_front,
+              page_for_posts: settings.page_for_posts,
+              posts_per_page: settings.posts_per_page,
+              site_logo: settings.site_logo,
+              site_icon: settings.site_icon,
+            }
+          : settings;
+
+      const themeSummary = Array.isArray(themes)
+        ? themes.map((t) => ({
+            name: t.name?.rendered ?? t.name,
+            stylesheet: t.stylesheet,
+            template: t.template,
+            version: t.version,
+            is_block_theme: t.is_block_theme,
+            global_styles_href: t._links?.["wp:user-global-styles"]?.[0]?.href || null,
+          }))
+        : themes;
+
       return formatResult({
         siteUrl: wp.siteUrl,
-        settings,
-        activeThemes: themes,
+        settings: safeSettings,
+        activeThemes: themeSummary,
         bridgePlugin: bridgeStatus,
       });
     } catch (err) {
