@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name: WP UI/UX MCP Bridge
- * Description: Companion bridge plugin for the WordPress UI/UX MCP Server. Enables AI IDE agents to directly edit Customizer/Global CSS, Page Builder JSON (Elementor/Bricks), and active theme files (theme.json, CSS, HTML templates, PHP) with automatic cache flushing.
- * Version: 1.1.0
+ * Description: Companion bridge plugin for the WordPress UI/UX MCP Server. Enables AI IDE agents to directly edit Customizer/Global CSS, Page Builder JSON (Elementor/Bricks), and non-executable active theme assets (theme.json, CSS, HTML templates, JS) with automatic cache flushing.
+ * Version: 1.2.0
  * Author: Antigravity AI
  * License: MIT
  */
@@ -143,7 +143,7 @@ class WP_UI_MCP_Bridge {
 		return rest_ensure_response(
 			array(
 				'installed'      => true,
-				'version'        => '1.1.0',
+				'version'        => '1.2.0',
 				'wp_version'     => get_bloginfo( 'version' ),
 				'is_block_theme' => function_exists( 'wp_is_block_theme' ) ? wp_is_block_theme() : false,
 				'active_theme'   => array(
@@ -366,15 +366,54 @@ class WP_UI_MCP_Bridge {
 
 	private static function resolve_safe_theme_path( $relative_path ) {
 		$theme_dir = realpath( get_stylesheet_directory() );
-		$clean_rel = ltrim( str_replace( array( '..', '\\' ), array( '', '/' ), (string) $relative_path ), '/' );
-		$target    = $theme_dir . DIRECTORY_SEPARATOR . str_replace( '/', DIRECTORY_SEPARATOR, $clean_rel );
+		if ( ! $theme_dir ) {
+			return new WP_Error( 'theme_dir_error', 'Active theme directory could not be resolved.', array( 'status' => 500 ) );
+		}
 
-		$parent_dir = realpath( dirname( $target ) );
-		if ( $parent_dir && 0 !== strpos( $parent_dir, $theme_dir ) ) {
+		$raw = (string) $relative_path;
+		if ( '' === trim( $raw ) || false !== strpos( $raw, "\0" ) ) {
+			return new WP_Error( 'invalid_path', 'Invalid file path.', array( 'status' => 400 ) );
+		}
+
+		// Reject any explicit parent-directory segments instead of silently stripping them.
+		$normalized = str_replace( '\\', '/', $raw );
+		$segments   = explode( '/', ltrim( $normalized, '/' ) );
+		foreach ( $segments as $seg ) {
+			if ( '..' === $seg || '.' === $seg || '' === $seg ) {
+				return new WP_Error( 'forbidden_path', 'Relative path traversal segments are forbidden.', array( 'status' => 403 ) );
+			}
+		}
+
+		$clean_rel = implode( DIRECTORY_SEPARATOR, $segments );
+		$target    = $theme_dir . DIRECTORY_SEPARATOR . $clean_rel;
+
+		// Walk up to the nearest existing ancestor and verify it resolves strictly inside $theme_dir.
+		$probe = dirname( $target );
+		while ( ! file_exists( $probe ) && $probe !== dirname( $probe ) ) {
+			$probe = dirname( $probe );
+		}
+		$real_ancestor = realpath( $probe );
+		$theme_prefix  = rtrim( $theme_dir, DIRECTORY_SEPARATOR ) . DIRECTORY_SEPARATOR;
+
+		if ( ! $real_ancestor || ( $real_ancestor !== $theme_dir && 0 !== strpos( $real_ancestor . DIRECTORY_SEPARATOR, $theme_prefix ) ) ) {
 			return new WP_Error( 'forbidden_path', 'Path traversal outside active theme directory is forbidden.', array( 'status' => 403 ) );
 		}
 
+		// If the target file already exists, ensure it is not a symlink escaping $theme_dir.
+		if ( file_exists( $target ) ) {
+			$real_target = realpath( $target );
+			if ( ! $real_target || 0 !== strpos( $real_target, $theme_prefix ) ) {
+				return new WP_Error( 'forbidden_path', 'Target resolves outside active theme directory.', array( 'status' => 403 ) );
+			}
+		}
+
 		return $target;
+	}
+
+	private static function is_allowed_writable_extension( $relative_path ) {
+		$ext = strtolower( pathinfo( (string) $relative_path, PATHINFO_EXTENSION ) );
+		$allowed = array( 'css', 'json', 'html', 'htm', 'js', 'svg', 'txt', 'md' );
+		return in_array( $ext, $allowed, true );
 	}
 
 	public static function read_theme_file( WP_REST_Request $request ) {
@@ -401,9 +440,17 @@ class WP_UI_MCP_Bridge {
 			return new WP_Error( 'forbidden', 'Insufficient permissions to write theme files.', array( 'status' => 403 ) );
 		}
 
-		$rel_path = $request->get_param( 'path' );
-		$content  = (string) $request->get_param( 'content' );
-		$target   = self::resolve_safe_theme_path( $rel_path );
+		$rel_path = (string) $request->get_param( 'path' );
+		if ( ! self::is_allowed_writable_extension( $rel_path ) ) {
+			return new WP_Error(
+				'forbidden_extension',
+				'Writing executable or unsupported file types over REST is disabled for security. Allowed extensions: css, json, html, htm, js, svg, txt, md.',
+				array( 'status' => 403 )
+			);
+		}
+
+		$content = (string) $request->get_param( 'content' );
+		$target  = self::resolve_safe_theme_path( $rel_path );
 		if ( is_wp_error( $target ) ) {
 			return $target;
 		}

@@ -22,7 +22,7 @@ A full-control Model Context Protocol (MCP) server that gives AI IDE agents (lik
 | `wp_update_custom_css` | Injects or appends site-wide Custom CSS (Global Styles CSS or Classic Customizer CSS) | Optional (Enables Classic Theme CSS) |
 | `wp_flush_cache` | Purges Super Page Cache, Jetpack Boost, WP Rocket, LiteSpeed, W3TC, and WP Object Cache | **Yes** |
 | `wp_page_builder_data` | Reads/writes Elementor (`_elementor_data`) or Bricks JSON trees and clears Elementor CSS cache | **Yes** |
-| `wp_theme_files` | Lists, reads, and edits active theme files (`theme.json`, `style.css`, `functions.php`, `templates/*.html`) | **Yes** |
+| `wp_theme_files` | Lists, reads, and edits non-executable active theme assets (`theme.json`, `style.css`, `templates/*.html`, `.js`; `.php` writes blocked for security) | **Yes** |
 | `wp_rest_raw` | Executes any authenticated request against `/wp-json/*` (Media, Plugins, WooCommerce, etc.) | No |
 
 ---
@@ -41,7 +41,7 @@ A full-control Model Context Protocol (MCP) server that gives AI IDE agents (lik
 
 Standard WordPress REST API endpoints let you edit Gutenberg blocks, FSE templates, and Global Styles out of the box.
 If you **also** want the agent to:
-- Edit active theme files on disk (`style.css`, `theme.json`, `functions.php`, `.html` templates)
+- Edit non-executable active theme assets on disk (`style.css`, `theme.json`, `.html` templates, `.js` — executable `.php` writes are blocked by design)
 - Edit **Elementor** or **Bricks** page builder layouts and auto-regenerate Elementor CSS caches
 - Edit Classic Theme Customizer **Additional CSS** and auto-flush caching plugins (**Super Page Cache**, **Jetpack Boost**, WP Rocket, LiteSpeed, W3TC)
 
